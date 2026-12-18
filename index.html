@@ -771,7 +771,7 @@ function rememberPlace(name, lat, lng) {
   else a.push({ id: now.toString(36) + Math.random().toString(36).slice(2,6), name, lat, lng, count: 1, last: now });
   // Recorte: si hay demasiados, se van los menos usados y más viejos.
   if (a.length > PLACES_MAX) {
-    a.sort((x,y) => (y.count - x.count) || (y.last - x.last));
+    a.sort((x,y) => (!!y.pinned - !!x.pinned) || (y.count - x.count) || (y.last - x.last));
     a.length = PLACES_MAX;
   }
   savePlaces(a);
@@ -795,10 +795,10 @@ function saveHere() {
   const a = loadPlaces();
   if (a.some(x => x.name.toLowerCase() === name.toLowerCase())) {
     // Actualiza las coordenadas de un lugar con el mismo nombre
-    a.forEach(x => { if (x.name.toLowerCase() === name.toLowerCase()) { x.lat = myLat; x.lng = myLng; } });
+    a.forEach(x => { if (x.name.toLowerCase() === name.toLowerCase()) { x.lat = myLat; x.lng = myLng; x.pinned = true; } });
     savePlaces(a);
   } else {
-    a.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2,6), name, lat: myLat, lng: myLng, count: 0, last: Date.now() });
+    a.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2,6), name, lat: myLat, lng: myLng, count: 0, pinned: true, last: Date.now() });
     savePlaces(a);
   }
   renderSavedPlaces();
@@ -814,9 +814,9 @@ function agoTxt(ts) {
 }
 function renderSavedPlaces() {
   const a = loadPlaces();
-  // Frecuentes: los más usados (2+ usos) o guardados a mano, máximo 6.
-  const freq = a.filter(p => p.count >= 2 || p.count === 0)
-                .sort((x,y) => (y.count - x.count) || (y.last - x.last)).slice(0, 6);
+  // Frecuentes: guardados a mano primero y luego los más usados (2+ usos), máximo 6.
+  const freq = a.filter(p => p.count >= 2 || p.pinned)
+                .sort((x,y) => (!!y.pinned - !!x.pinned) || (y.count - x.count) || (y.last - x.last)).slice(0, 6);
   const freqIds = new Set(freq.map(p => p.id));
   // Recientes: el resto, del más nuevo al más viejo, máximo 10.
   const rec = a.filter(p => !freqIds.has(p.id)).sort((x,y) => y.last - x.last).slice(0, 10);

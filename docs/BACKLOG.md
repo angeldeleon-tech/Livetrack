@@ -8,15 +8,18 @@
   `localStorage.lt_places` con nombre, coordenadas, número de usos y fecha.
   Destinos a menos de 150 m o con el mismo nombre cuentan como el mismo
   lugar. Máximo 40 (se van los menos usados). En el modal de destino:
-  "⭐ Frecuentes" (2+ usos o guardados a mano, hasta 6, en chips) y
+  "⭐ Frecuentes" (guardados a mano primero, luego 2+ usos; hasta 6, en chips) y
   "🕘 Recientes" (hasta 10, con hace cuánto y km desde tu posición). Tocar
   uno fija el destino sin buscar en Nominatim. ✕ en recientes o mantener
   presionado un chip lo borra. Botón "📌 Guardar mi ubicación actual como
   lugar" (pide un nombre: Casa, Oficina…). Enter en el campo también busca.
 - **Decisión:** se guarda solo en el dispositivo, sin Supabase ni funciones
   de Vercel; no se sincroniza entre teléfonos.
-- **Verificación:** parse JS OK, divs balanceados; prueba en la versión
-  desplegada.
+- **Verificación:** prueba en jsdom: fijar destino dos veces lo sube a
+  Frecuentes (×2), guardar ubicación actual crea "Casa" fijo, tocarlo fija
+  el destino sin buscar, un tercero aparece en Recientes con km. La versión
+  desplegada carga y muestra el botón nuevo; la búsqueda real no se pudo
+  probar desde el navegador de la nube porque Nominatim lo bloquea.
 
 ## 18-dic-2026 — Fix: pantalla blanca al volver a la app
 
@@ -35,7 +38,10 @@
   `visibilitychange`) se llama `map.invalidateSize()`.
 - **Patrón:** cualquier PWA con `<script src="https://unpkg.com/...">` o
   CDN síncrono en el `<head>` puede tener el mismo síntoma.
-- **Verificación:** parse JS OK; prueba de carga en la versión desplegada.
+- **Verificación:** jsdom con librerías disponibles: el aviso desaparece y
+  la app arranca. Sin librerías: a los ~16 s aparece "No se pudo cargar el
+  mapa" con Reintentar. La versión desplegada carga el mapa normal. Falta
+  probar en el iPhone el caso real de cambiar de app y volver.
 
 ## 06-oct-2026 — Hecho: gesto de arrastre del handle del panel
 
