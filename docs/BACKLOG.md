@@ -1,5 +1,42 @@
 # Backlog — Livetrack
 
+## 18-dic-2026 — Hecho: destinos frecuentes y recientes
+
+- **Pedido:** guardar las ubicaciones y destinos usados para fijar una
+  dirección con un toque, sin volver a teclearla.
+- **Cambio:** cada destino que se fija (`applyDest`) se guarda en
+  `localStorage.lt_places` con nombre, coordenadas, número de usos y fecha.
+  Destinos a menos de 150 m o con el mismo nombre cuentan como el mismo
+  lugar. Máximo 40 (se van los menos usados). En el modal de destino:
+  "⭐ Frecuentes" (2+ usos o guardados a mano, hasta 6, en chips) y
+  "🕘 Recientes" (hasta 10, con hace cuánto y km desde tu posición). Tocar
+  uno fija el destino sin buscar en Nominatim. ✕ en recientes o mantener
+  presionado un chip lo borra. Botón "📌 Guardar mi ubicación actual como
+  lugar" (pide un nombre: Casa, Oficina…). Enter en el campo también busca.
+- **Decisión:** se guarda solo en el dispositivo, sin Supabase ni funciones
+  de Vercel; no se sincroniza entre teléfonos.
+- **Verificación:** parse JS OK, divs balanceados; prueba en la versión
+  desplegada.
+
+## 18-dic-2026 — Fix: pantalla blanca al volver a la app
+
+- **Causa:** Leaflet y MQTT se cargaban con scripts síncronos de unpkg en el
+  `<head>`, ANTES del CSS. Cuando iOS descarta la pestaña en segundo plano y
+  al volver la recarga, el navegador no pinta nada hasta que esos scripts
+  llegan; con la red lenta o colgada al reanudar, la pantalla queda blanca
+  (ni siquiera el fondo oscuro) y sin responder, y refrescar repite lo mismo.
+  Google Fonts y el CSS de Leaflet también bloqueaban el pintado.
+- **Cambio:** fondo oscuro en línea primero; fuentes y CSS de Leaflet sin
+  bloquear (con respaldo en jsDelivr); Leaflet y MQTT se cargan con un
+  cargador con límite de 8 s por intento y CDN de respaldo. Mientras, se ve
+  "Cargando LiveTrack…"; si fallan, aparece un aviso con botón Reintentar en
+  lugar de la pantalla blanca. El código de la app (`#lt-app`) corre cuando
+  las librerías están listas. Al volver a primer plano (`pageshow` /
+  `visibilitychange`) se llama `map.invalidateSize()`.
+- **Patrón:** cualquier PWA con `<script src="https://unpkg.com/...">` o
+  CDN síncrono en el `<head>` puede tener el mismo síntoma.
+- **Verificación:** parse JS OK; prueba de carga en la versión desplegada.
+
 ## 06-oct-2026 — Hecho: gesto de arrastre del handle del panel
 
 - **Cambio:** `initSheetDrag` suscribe `pointerdown/move/up/cancel` al
