@@ -256,7 +256,7 @@ html,body{height:100%;background:var(--bg);color:var(--tx);font-family:'Barlow',
   border:1px solid var(--bd);background:var(--sf);color:var(--mu);font-size:24px;line-height:1;cursor:pointer;
   box-shadow:0 2px 10px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center}
 .center-btn.on{color:var(--ac);border-color:rgba(0,230,118,.5)}
-.pin-me,.pin-view,.leaflet-marker-icon{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.pin-me,.pin-view,.leaflet-marker-icon,#map{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .me-pop{display:flex;flex-direction:column;gap:6px;min-width:190px;font-family:sans-serif}
 .me-pop .me-c{font:12px 'IBM Plex Mono',monospace;color:#333}
 .me-pop button{border:1px solid #ccc;background:#f4f4f4;border-radius:8px;padding:8px;font-size:13px;text-align:left;cursor:pointer}
@@ -419,7 +419,7 @@ body.viewer-mode .sharer-only{display:none}
 <div class="modal-bg" id="modal-bg" onclick="closeModal(event)">
   <div class="modal">
     <h3>DEFINIR DESTINO</h3>
-    <p>Escribe la dirección o nombre del lugar</p>
+    <p>Escribe la dirección, elige un lugar guardado o deja el dedo sobre el mapa</p>
     <input id="dest-input" placeholder="Ej: Macroplaza, Calle 5 de Mayo 120…" autocomplete="off"
            onkeydown="if(event.key==='Enter')setDest()">
     <button class="saved-here" onclick="saveHere()">📌 Guardar mi ubicación actual como lugar</button>
@@ -1056,6 +1056,54 @@ function initMap() {
   // Si mueves el mapa con el dedo, deja de seguirte (antes cada punto GPS lo
   // regresaba). El botón ◎ vuelve a centrarte y a seguirte.
   map.on('dragstart', () => setFollow(false));
+  // Dejar el dedo sobre el mapa (o clic derecho en compu): ofrece ponerlo
+  // como destino o guardarlo como lugar. Solo para quien comparte.
+  if (!IS_VIEWER) map.on('contextmenu', openMapPointMenu);
+}
+
+let pickLL = null;
+function openMapPointMenu(e) {
+  pickLL = e.latlng;
+  const c = lat5(pickLL.lat) + ', ' + lat5(pickLL.lng);
+  L.popup({closeButton:true, autoPan:true})
+    .setLatLng(pickLL)
+    .setContent('<div class="me-pop"><b>📍 Punto del mapa</b><div class="me-c">' + c + '</div>' +
+      '<button onclick="pickAsDest()">🎯 Poner como destino</button>' +
+      '<button onclick="pickSave()">📌 Guardar como lugar</button></div>')
+    .openOn(map);
+}
+// Nombre legible del punto (calle y número o colonia); si tarda o falla,
+// se usan las coordenadas.
+async function reverseName(lat, lng) {
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&accept-language=es&lat=${lat}&lon=${lng}`, {signal: ctl.signal});
+    clearTimeout(t);
+    const d = await r.json(); const a = d.address || {};
+    const street = [a.road, a.house_number].filter(Boolean).join(' ');
+    const area = a.suburb || a.neighbourhood || a.city_district || a.city || a.town || '';
+    const name = [street, area].filter(Boolean).join(', ');
+    if (name) return name;
+  } catch(e) {}
+  return lat5(lat) + ', ' + lat5(lng);
+}
+async function pickAsDest() {
+  if (!pickLL) return;
+  const ll = pickLL; map.closePopup();
+  toast('🔍 Buscando dirección…');
+  const name = await reverseName(ll.lat, ll.lng);
+  applyDest([ll.lat, ll.lng], name);
+}
+async function pickSave() {
+  if (!pickLL) return;
+  const ll = pickLL; map.closePopup();
+  const sug = await reverseName(ll.lat, ll.lng);
+  const name = (prompt('¿Cómo se llama este lugar?', sug) || '').trim();
+  if (!name) return;
+  const a = loadPlaces().filter(x => x.name.toLowerCase() !== name.toLowerCase());
+  a.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2,6), name, lat: ll.lat, lng: ll.lng, count: 0, pinned: true, last: Date.now() });
+  savePlaces(a);
+  toast('📌 Guardado: ' + name);
 }
 
 // ══════════════════════════════════════
@@ -1396,7 +1444,7 @@ document.addEventListener('visibilitychange', () => {
 //  - si ya compartiste tu liga, solo avisa con "Actualizar", porque recargar
 //    crea una liga nueva y la persona que te ve se quedaría con la vieja.
 // Es independiente del mapa: funciona aunque Leaflet/MQTT no carguen.
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 (function () {
   const POLL_MS = 5 * 60 * 1000;
   const isViewer = new URLSearchParams(location.search).has('v');

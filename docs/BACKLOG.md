@@ -1,5 +1,19 @@
 # Backlog — Livetrack
 
+## 19-dic-2026 — Hecho: fijar destino dejando el dedo en el mapa (v1.3.0)
+
+- **Pedido:** no había forma de elegir el destino tocando el mapa.
+- **Cambio:** `map.on('contextmenu')` (presión larga en el cel, clic derecho
+  en compu; solo quien comparte) abre un menú con las coordenadas,
+  "Poner como destino" y "Guardar como lugar". El nombre se saca con
+  Nominatim reverse (calle, número y colonia; 4 s máximo, si no, las
+  coordenadas). El destino queda en el historial; "Guardar como lugar" lo
+  fija en Frecuentes con el nombre que elijas. Se bloqueó el menú nativo
+  del navegador sobre el mapa.
+- **Verificación:** jsdom: el punto queda como destino con nombre
+  "Calle … , colonia" y se guarda como lugar fijo. Falta probar la presión
+  larga en el iPhone.
+
 ## 19-dic-2026 — Hecho: botón centrar, copiar mi ubicación y búsqueda local (v1.2.0)
 
 - **Centrar:** botón flotante ◎ a la derecha, bajo la barra de arriba. Centra
