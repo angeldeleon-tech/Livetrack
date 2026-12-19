@@ -1,5 +1,26 @@
 # Backlog — Livetrack
 
+## 19-dic-2026 — Hecho: botón centrar, copiar mi ubicación y búsqueda local (v1.2.0)
+
+- **Centrar:** botón flotante ◎ a la derecha, bajo la barra de arriba. Centra
+  tu punto en el área VISIBLE del mapa (entre la barra y el borde del panel
+  de abajo), no en el centro de la pantalla que queda tapado por el panel.
+  Causa de "el mapa se regresa": cada punto GPS hacía `panTo` aunque lo
+  hubieras movido. Ahora al arrastrar el mapa se apaga el seguimiento
+  (botón gris) y el ◎ lo vuelve a prender (botón verde). Al colapsar o
+  abrir el panel se recentra si está siguiendo. También aplica al visor.
+- **Mi ubicación:** tocar o mantener el punto verde abre un menú propio con
+  las coordenadas, "Copiar coordenadas", "Usar como destino" (para probar la
+  llegada; no se guarda en lugares) y "Guardar como lugar". Se bloqueó el
+  menú nativo del navegador sobre los marcadores (`-webkit-touch-callout`).
+- **Búsqueda local:** Nominatim ahora busca en México y dentro de ~60 km de
+  tu ubicación primero (viewbox + bounded), luego en México con preferencia
+  cercana, luego en todo México y al final sin país. De los resultados toma
+  el más cercano a ti y muestra la dirección encontrada en un aviso.
+- **Verificación:** jsdom: con un resultado en Madrid y otro en Monterrey
+  elige Monterrey; arrastrar apaga el seguimiento; "Usar como destino" no
+  ensucia el historial. Falta probar en el iPhone el centrado real.
+
 ## 19-dic-2026 — Hecho: letrero de versión y auto-update (v1.1.0)
 
 - **Pedido:** ver qué versión se está usando y que se actualice sola, como
