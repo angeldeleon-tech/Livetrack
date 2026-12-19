@@ -1,5 +1,22 @@
 # Backlog — Livetrack
 
+## 19-dic-2026 — Hecho: letrero de versión y auto-update (v1.1.0)
+
+- **Pedido:** ver qué versión se está usando y que se actualice sola, como
+  en las otras PWAs.
+- **Cambio:** pill `v1.1.0` en la barra de arriba (también en la pantalla de
+  carga). Script independiente del mapa (mismo patrón que `version-watch.js`
+  de VozKA, sin service worker ni funciones de Vercel): compara
+  `APP_VERSION` con `/version.json` al abrir, cada 5 min y al volver a la
+  app. Si hay versión nueva: al volver se recarga sola si eres quien ve una
+  liga o si aún no mandaste tu liga; si ya la mandaste, solo sale el aviso
+  "Nueva versión · Actualizar (tu liga cambiará)", porque recargar crea un
+  código nuevo. Tocar el pill busca actualización. `vercel.json` ahora
+  publica `version.json`. Regla nueva en CLAUDE.md: subir las dos versiones.
+- **Verificación:** jsdom: misma versión no hace nada; versión nueva al
+  volver recarga (sin liga mandada o en modo visor) o solo avisa (con liga
+  mandada). Falta verlo en el iPhone.
+
 ## 18-dic-2026 — Hecho: destinos frecuentes y recientes
 
 - **Pedido:** guardar las ubicaciones y destinos usados para fijar una

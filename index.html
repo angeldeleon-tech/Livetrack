@@ -244,6 +244,13 @@ html,body{height:100%;background:var(--bg);color:var(--tx);font-family:'Barlow',
 .saved-item .si-del{color:var(--mu);font-size:18px;padding:2px 8px;flex-shrink:0}
 .saved-here{width:100%;background:none;border:1px dashed var(--bd);color:var(--tx);padding:10px;border-radius:12px;font-size:13px;cursor:pointer;margin-bottom:12px}
 
+/* VERSIÓN + AVISO DE ACTUALIZACIÓN */
+#version-badge{font:700 9px/1 'IBM Plex Mono',monospace;letter-spacing:.5px;color:#00e676;background:rgba(0,230,118,.12);border:1px solid rgba(0,230,118,.35);border-radius:999px;padding:3px 7px;white-space:nowrap;flex-shrink:0;margin-left:6px;cursor:pointer}
+#lt-update{position:fixed;left:50%;transform:translateX(-50%);top:calc(70px + env(safe-area-inset-top));z-index:1000;display:flex;align-items:center;gap:10px;max-width:92%;padding:10px 12px;border-radius:12px;background:rgba(20,20,28,.96);border:1px solid rgba(255,255,255,.14);box-shadow:0 8px 26px rgba(0,0,0,.45);color:#fff;font:500 13px/1.3 sans-serif}
+#lt-update .go{border:none;border-radius:8px;background:#00e676;color:#07090f;font:700 12px/1 sans-serif;padding:8px 12px;cursor:pointer}
+#lt-update .x{border:none;background:transparent;color:rgba(255,255,255,.55);font-size:18px;cursor:pointer;padding:0 2px}
+#boot .boot-ver{font:11px monospace;opacity:.45}
+
 /* BOOT (cargando / error) */
 #boot{position:fixed;inset:0;z-index:999;background:#07090f;color:#e8eaf0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-family:sans-serif;text-align:center;padding:24px}
 #boot .boot-txt{font-size:15px;opacity:.85}
@@ -286,11 +293,12 @@ body.viewer-mode .sharer-only{display:none}
 </style>
 </head>
 <body>
-<div id="boot"><div class="boot-txt">Cargando LiveTrack…</div><button class="boot-btn" onclick="location.reload()">Reintentar</button></div>
+<div id="boot"><div class="boot-txt">Cargando LiveTrack…</div><button class="boot-btn" onclick="location.reload()">Reintentar</button><div class="boot-ver" id="boot-ver"></div></div>
 
 <!-- HEADER -->
 <div class="hdr">
   <span class="logo">LIVE<em>TRACK</em></span>
+  <span id="version-badge" title="Versión de la app · toca para buscar actualización">v…</span>
   <div class="cdot" id="cdot"></div>
   <span class="clbl" id="clbl">CONECTANDO</span>
   <button onclick="toggleFlood()" id="flood-btn" class="rain-btn" title="Zonas de riesgo de inundación">💧</button>
@@ -672,6 +680,7 @@ function shareLater() {
     ? '📍 Te comparto mi ubicación en vivo. Llego a: *' + destName + '*\n' + link
     : '📍 Te comparto mi ubicación en vivo:\n' + link;
   window.open('https://latherwhats.vercel.app/?' + new URLSearchParams({ body, source: 'livetrack' }), '_blank');
+  window.__ltLinkSent = true;
 }
 
 function sendWA() {
@@ -687,6 +696,7 @@ function sendWA() {
     : '📍 Te comparto mi ubicación en vivo:\n\n' + link;
   const wa = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(msg);
   window.open(wa, '_blank');
+  window.__ltLinkSent = true;
   toast('✅ Abriendo chat con ' + phone.replace('52',''));
 }
 
@@ -1261,6 +1271,58 @@ window.addEventListener('pageshow', () => { try { map && map.invalidateSize(); }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') setTimeout(() => { try { map && map.invalidateSize(); } catch(e) {} }, 300);
 });
+</script>
+<script>
+// ══════════════════════════════════════
+//  VERSIÓN + AUTO-UPDATE (mismo patrón que version-watch.js de VozKA)
+// ══════════════════════════════════════
+// APP_VERSION es la versión de ESTE index.html; /version.json es la publicada.
+// Al subir un cambio hay que subir las dos (ver CLAUDE.md). Si difieren:
+//  - al volver a la app (cambio de app/minimizar) se recarga sola si eres
+//    quien VE una liga, o si aún no mandaste tu liga (no se pierde nada);
+//  - si ya compartiste tu liga, solo avisa con "Actualizar", porque recargar
+//    crea una liga nueva y la persona que te ve se quedaría con la vieja.
+// Es independiente del mapa: funciona aunque Leaflet/MQTT no carguen.
+const APP_VERSION = '1.1.0';
+(function () {
+  const POLL_MS = 5 * 60 * 1000;
+  const isViewer = new URLSearchParams(location.search).has('v');
+  const badge = document.getElementById('version-badge');
+  if (badge) badge.textContent = 'v' + APP_VERSION;
+  const bv = document.getElementById('boot-ver');
+  if (bv) bv.textContent = 'v' + APP_VERSION;
+  function showUpdate(v) {
+    if (document.getElementById('lt-update')) return;
+    const bar = document.createElement('div');
+    bar.id = 'lt-update';
+    bar.innerHTML = '<span>✨ Nueva versión v' + String(v).replace(/[^0-9a-zA-Z.\-]/g, '') +
+      (window.__ltLinkSent ? ' (tu liga cambiará)' : '') + '</span>' +
+      '<button class="go">Actualizar</button><button class="x" aria-label="Cerrar">&times;</button>';
+    document.body.appendChild(bar);
+    bar.querySelector('.go').onclick = () => location.reload();
+    bar.querySelector('.x').onclick = () => bar.remove();
+  }
+  function check(fromResume, manual) {
+    fetch('/version.json?ts=' + Date.now(), { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (!d || !d.version) return;
+        if (d.version === APP_VERSION) {
+          if (manual && typeof toast === 'function') toast('✅ Estás en la versión más nueva (v' + APP_VERSION + ')');
+          return;
+        }
+        if (fromResume && (isViewer || !window.__ltLinkSent)) { location.reload(); return; }
+        showUpdate(d.version);
+      })
+      .catch(() => {});
+  }
+  window.checkForUpdates = () => check(false, true);
+  if (badge) badge.addEventListener('click', () => check(false, true));
+  check(false);
+  setInterval(() => check(false), POLL_MS);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(true); });
+  window.addEventListener('pageshow', e => { if (e.persisted) check(true); });
+})();
 </script>
 <script>
 window.__ltLibs.then(() => {

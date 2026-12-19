@@ -11,3 +11,6 @@ real entre particulares. Desplegada en Vercel (`vercel.json`).
    existe) — causa real, qué se cambió, y cómo se verificó.
 3. **Cerrar con botones** (`AskUserQuestion`) proponiendo el siguiente paso.
 4. Idioma de trabajo: **español**.
+5. **Versión:** cada cambio que se suba debe subir la versión en DOS lugares
+   iguales: `APP_VERSION` en `index.html` y `version.json`. La app compara
+   ambas para mostrar el letrero `vX.Y.Z` y actualizarse sola.
