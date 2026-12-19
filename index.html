@@ -697,12 +697,28 @@ function shareLater() {
   window.__ltLinkSent = true;
 }
 
-function sendWA() {
+async function sendWA() {
   if (!connected) { toast('⏳ Aún conectando, espera…'); return; }
   let phone = (document.getElementById('phone-input').value || '').replace(/[^0-9]/g,'');
   if (!phone) { toast('⚠️ Escribe un número de WhatsApp'); return; }
   // If 10 digits assume Mexico (+52)
   if (phone.length === 10) phone = '52' + phone;
+  // 1) Directo desde el server de LaterWhats (sin abrir otra app).
+  toast('📤 Enviando por WhatsApp…');
+  try {
+    const r = await fetch('/api/send-whatsapp', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ to: phone, code: CODE, dest: destName || '' })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && d.ok) {
+      window.__ltLinkSent = true;
+      toast('✅ Liga enviada a ' + phone.replace(/^52/,''), 4000);
+      return;
+    }
+    if (d.configured !== false) toast('⚠️ LaterWhats no pudo enviar' + (d.desconectado ? ' (WhatsApp desconectado)' : '') + '. Abro el chat…', 4000);
+  } catch(e) {}
+  // 2) Respaldo: abrir el chat de WhatsApp con el mensaje escrito (como antes).
   const base = location.origin + location.pathname;
   const link = base + '?v=' + CODE;
   const msg  = destName
@@ -711,7 +727,7 @@ function sendWA() {
   const wa = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(msg);
   window.open(wa, '_blank');
   window.__ltLinkSent = true;
-  toast('✅ Abriendo chat con ' + phone.replace('52',''));
+  toast('✅ Abriendo chat con ' + phone.replace(/^52/,''));
 }
 
 // ══════════════════════════════════════
@@ -1444,7 +1460,7 @@ document.addEventListener('visibilitychange', () => {
 //  - si ya compartiste tu liga, solo avisa con "Actualizar", porque recargar
 //    crea una liga nueva y la persona que te ve se quedaría con la vieja.
 // Es independiente del mapa: funciona aunque Leaflet/MQTT no carguen.
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 (function () {
   const POLL_MS = 5 * 60 * 1000;
   const isViewer = new URLSearchParams(location.search).has('v');

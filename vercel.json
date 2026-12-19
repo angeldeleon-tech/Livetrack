@@ -8,9 +8,17 @@
     {
       "src": "version.json",
       "use": "@vercel/static"
+    },
+    {
+      "src": "api/send-whatsapp.js",
+      "use": "@vercel/node"
     }
   ],
   "routes": [
+    {
+      "src": "/api/send-whatsapp",
+      "dest": "/api/send-whatsapp.js"
+    },
     {
       "src": "/version.json",
       "dest": "/version.json"

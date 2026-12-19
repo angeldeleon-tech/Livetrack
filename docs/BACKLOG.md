@@ -1,5 +1,24 @@
 # Backlog — Livetrack
 
+## 19-dic-2026 — Hecho: ENVIAR manda la liga directo por LaterWhats (v1.4.0)
+
+- **Pedido:** que LiveTrack mande el WhatsApp de servidor a servidor como
+  HEB Tasks, sin abrir la PWA de LaterWhats.
+- **Cambio:** función `api/send-whatsapp.js` (1 de 12 funciones de Vercel)
+  que llama `POST {LATERWHATS_URL}/send-now` con `x-api-key`, igual que
+  `Tas-K/api/send-whatsapp.js`. El texto se arma en el servidor con
+  plantilla fija (solo código de liga validado y nombre del destino); solo
+  acepta Origin de livetrack-pi.vercel.app. El botón ENVIAR intenta eso
+  primero; si no está configurado o falla, abre el chat de WhatsApp como
+  antes.
+- **Pendiente (Anx):** poner en Vercel → livetrack → Environment Variables
+  `LATERWHATS_URL` y `LATERWHATS_KEY` con los mismos valores que tiene tas-k
+  y redeploy. Claude no tiene permiso para leer ni escribir variables.
+- **Riesgo conocido:** el Origin se puede falsificar fuera del navegador;
+  alguien que conozca la ruta podría mandar ESE mensaje fijo desde tu número.
+- **Verificación:** prueba local del endpoint: Origin ajeno 403, teléfono
+  malo 400, válido arma el mensaje correcto y llama /send-now.
+
 ## 19-dic-2026 — Hecho: fijar destino dejando el dedo en el mapa (v1.3.0)
 
 - **Pedido:** no había forma de elegir el destino tocando el mapa.
