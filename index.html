@@ -15,13 +15,13 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'"/>
 <script>
-// Carga Leaflet y MQTT con tiempo límite y CDN de respaldo; la app arranca
+// Carga Leaflet y Supabase con tiempo límite y CDN de respaldo; la app arranca
 // cuando ambas están listas. Si no cargan, se muestra un aviso con botón de
 // reintentar en vez de una pantalla en blanco.
 (function () {
   const LIBS = [
-    { ok: () => window.L,    urls: ['https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js'] },
-    { ok: () => window.mqtt, urls: ['https://unpkg.com/mqtt@5.5.0/dist/mqtt.min.js', 'https://cdn.jsdelivr.net/npm/mqtt@5.5.0/dist/mqtt.min.js'] },
+    { ok: () => window.L,        urls: ['https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js'] },
+    { ok: () => window.supabase, urls: ['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js', 'https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js'] },
   ];
   function loadOne(lib, i) {
     return new Promise((res, rej) => {
@@ -442,7 +442,7 @@ body.viewer-mode .sharer-only{display:none}
 <div class="toast" id="toast"></div>
 
 <script type="text/plain" id="lt-app">
-// El código de la app corre cuando Leaflet y MQTT ya cargaron (ver <head>).
+// El código de la app corre cuando Leaflet y Supabase ya cargaron (ver <head>).
 // Como puede correr después del evento "load", el arranque no depende de él.
 function ltOnReady(fn) {
   if (document.readyState === 'complete') fn();
@@ -451,12 +451,15 @@ function ltOnReady(fn) {
 // ══════════════════════════════════════
 //  CONFIG
 // ══════════════════════════════════════
-const BROKERS = [
-  'wss://broker.hivemq.com:8884/mqtt',
-  'wss://broker.emqx.io:8084/mqtt',
-  'wss://test.mosquitto.org:8081/mqtt'
-];
-const PFX = 'LT4_', PUB_MS = 3500, MAX_PTS = 80;
+// v2.0.0: el transporte dejó de ser MQTT público y pasó a Supabase Realtime
+// broadcast en el canal `lt:<CODE>`. La fila en `public.lt_shares` guarda el
+// dueño (auth.uid), destino actual y caducidad; RLS hace cumplir todo del
+// lado del server (ver docs/BACKLOG.md 2026-12-21 y la migración
+// livetrack_lt_shares_v2). La clave pública se queda en el HTML a propósito:
+// es la anon key pensada para clientes.
+const SUPABASE_URL = 'https://hkcvjqczhtwmjyqbyppu.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_yIcDcexugQdYS2hZy4umxQ_SCeleb6G';
+const PUB_MS = 3500, MAX_PTS = 80;
 const ARRIVE_RADIUS = 80; // metres
 
 // ══════════════════════════════════════
@@ -471,22 +474,26 @@ const CODE = VIEW_CODE || genCode();
 let map, myMarker, destMarker, viewMarker, myLine, viewLine;
 let myTrail = [], viewTrail = [];
 let watchId = null, isTracking = false;
-let client = null, brokerIdx = 0, connected = false;
+let sb = null, channel = null, connected = false, authUserId = null;
+let shareRowReady = false, viewerCount = 0, viewersSeen = 0;
 let lastPub = 0, lastViewTs = 0, vTimer = null;
 let destCoords = null, destName = '', totalDist = null;
 let arrivedShown = false, arrTimer = null;
 let myLat = null, myLng = null;
 let expAt = null, viewExpired = false, viewExp = null;
 
-// Caducidad: el que comparte fija el momento (ahora + duración) y lo manda en
-// cada punto (`exp`). Al llegar, deja de publicar y borra el mensaje retenido;
-// el visor además se rehúsa a mostrar un punto con `exp` vencido (por si el
-// que comparte cerró la app y el último punto quedó retenido en el broker).
-// Es una barrera del lado del cliente: sin servidor propio no hay otra.
+// Caducidad: el que comparte fija el momento (ahora + duración). En v2 se
+// escribe en `lt_shares.expires_at` y una policy sobre `realtime.messages`
+// rechaza broadcasts del dueño después de esa hora. Ya no es una barrera del
+// cliente: la hace cumplir el server. El cliente también chequea para cortar
+// la publicación y ahorrar GPS.
 function setDuration(toast_) {
   const m = +document.getElementById('dur').value;
-  expAt = m ? Date.now() + m * 60000 : null;
-  if (toast_) toast(m ? '⏱ La liga caduca a las ' + new Date(expAt).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'}) : '⏱ La liga no caduca');
+  // "Sin límite" ya no es real: Supabase necesita un timestamp. Se mete un
+  // tope de 24 h que el usuario puede extender re-tocando el selector.
+  expAt = m ? Date.now() + m * 60000 : Date.now() + 24 * 60 * 60000;
+  if (toast_) toast(m ? '⏱ La liga caduca a las ' + new Date(expAt).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'}) : '⏱ La liga dura hasta 24 h');
+  if (shareRowReady) updateShareRow({ expires_at: new Date(expAt).toISOString() });
 }
 function expireShare() {
   stopAndClear();
@@ -511,14 +518,15 @@ ltOnReady(() => {
     document.getElementById('view-bar').style.display = 'flex';
   }
   initMap();
-  initMQTT();
+  initSupabase();
   // Wake Lock - keep screen on
   acquireWakeLock();
 });
 
-// 12 caracteres (60 bits) con crypto: imposible de adivinar. Antes eran 6 con
-// Math.random, y como el código ES el tema MQTT en un broker público, era la
-// única barrera.
+// 12 caracteres (60 bits) con crypto: imposible de adivinar. En v1 era la
+// única barrera porque el código ES el tema MQTT público; en v2 además hay
+// auth en la DB y RLS sobre lt_shares/realtime.messages — pero un código
+// adivinable igual sería feo (un atacante válido escuchando por casualidad).
 function genCode() {
   const a = new Uint8Array(12); crypto.getRandomValues(a);
   return Array.from(a, b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b & 31]).join('');
@@ -542,14 +550,11 @@ document.addEventListener('visibilitychange', async () => {
   if (!IS_VIEWER && isTracking && hiddenAt && Date.now() - hiddenAt > 10000)
     toast('⚠️ Saliste de la app ' + Math.round((Date.now() - hiddenAt) / 1000) + ' s: tu ubicación se quedó congelada para quien te ve', 6000);
   hiddenAt = 0;
-  // Si el MQTT se cayó mientras estabas fuera (típico al salir a Waze/Maps
-  // en iPhone: iOS pausa la pestaña y el broker cierra la conexión), hay
-  // que reconectar a mano porque reconnectPeriod:0.
-  if (!connected) {
-    try { client?.end(true); } catch(e) {}
-    brokerIdx = 0;
-    setTimeout(initMQTT, 400);
-  }
+  // v2: Supabase Realtime (WebSocket) reconecta solo al volver a visible,
+  // ya no hace falta el workaround manual que en v1 saltaba porque MQTT iba
+  // con reconnectPeriod:0. Si por alguna razón el canal no revive en unos
+  // segundos, initSupabase lo vuelve a crear (defensa en profundidad).
+  if (!connected) setTimeout(() => { if (!connected) initSupabase(); }, 2500);
 });
 
 // ══════════════════════════════════════
@@ -562,46 +567,153 @@ const dIcon = L.divIcon({html:'<div class="pin-dest"></div>', iconSize:[20,20], 
 const vIcon = L.divIcon({html:'<div class="pin-view"></div>', iconSize:[18,18], iconAnchor:[9,9],  className:''});
 
 // ══════════════════════════════════════
-//  MQTT
+//  SUPABASE (auth + realtime + lt_shares)
 // ══════════════════════════════════════
-function initMQTT() {
-  setBadge('', 'BROKER '+(brokerIdx%3+1)+'/3');
-  const cid = 'lt_' + Math.random().toString(36).substr(2,9);
-  client = mqtt.connect(BROKERS[brokerIdx % BROKERS.length], {
-    clientId: cid, reconnectPeriod: 0, connectTimeout: 12000, keepalive: 25
-  });
-  const timeout = setTimeout(() => { if (!connected) nextBroker(); }, 13000);
+// Sign-in anónimo saca un JWT del navegador sin fricción (el usuario no
+// escribe nada). Cada dispositivo tiene su propio auth.uid; el emisor es
+// dueño de la fila lt_shares por `creator_id = auth.uid()`. El canal
+// Realtime `lt:<CODE>` lleva broadcasts de GPS; Presence avisa al emisor
+// cuántos visores están viendo. El SDK autoreconecta el WebSocket solo.
+async function initSupabase() {
+  setBadge('', IS_VIEWER ? 'CONECTANDO…' : 'CONECTANDO…');
+  try {
+    if (!sb) sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true, storageKey: 'lt_sb_auth' },
+      realtime: { params: { eventsPerSecond: 20 } }
+    });
+    // Anonymous sign-in: reusa el JWT guardado si ya existe.
+    let { data: sess } = await sb.auth.getSession();
+    if (!sess?.session) {
+      const r = await sb.auth.signInAnonymously();
+      if (r.error) throw r.error;
+      sess = { session: r.data.session };
+    }
+    authUserId = sess.session.user.id;
 
-  client.on('connect', () => {
-    clearTimeout(timeout);
-    connected = true;
-    setBadge('on', 'CONECTADO');
-    if (IS_VIEWER) {
-      subscribeViewer();
+    if (IS_VIEWER) await subscribeViewer();
+    else           await subscribeSharer();
+  } catch (e) {
+    const msg = String(e?.message || e || '');
+    // Mensaje típico cuando el proyecto no tiene habilitado Anonymous Sign-ins.
+    if (/anonymous/i.test(msg) && /disabled|not.?allowed|forbid/i.test(msg)) {
+      setBadge('err', 'HABILITAR AUTH');
+      toast('⚠️ Habilita Anonymous Sign-ins en Supabase (Auth → Providers)', 9000);
     } else {
-      // Always subscribe to ping topic so we get viewer notifications
-      client.subscribe(PFX+'PING_'+CODE, {qos:0});
-      if (!isTracking) startGPS();
+      setBadge('err', 'SIN CONEXIÓN');
+      toast('⚠️ No pudimos conectarnos: ' + (msg || 'error desconocido'), 6000);
+    }
+    // Reintento silencioso tras un rato por si fue red intermitente.
+    setTimeout(() => { if (!connected) initSupabase(); }, 15000);
+  }
+}
+
+// ── Emisor: crea el canal lt:<CODE>, publica GPS por broadcast y recibe
+// presencia de los viewers. La fila lt_shares se upsertea en cuanto llega el
+// primer fix (para no crear filas de ligas que nunca emitieron).
+async function subscribeSharer() {
+  channel = sb.channel('lt:' + CODE, {
+    config: {
+      // `private: true` activa RLS en realtime.messages: solo el dueño de la
+      // fila lt_shares cuyo code = CODE puede enviar broadcasts, y solo
+      // mientras no esté vencida ni revocada (la hace cumplir el server).
+      private: true,
+      broadcast: { self: false, ack: false },
+      presence:  { key: authUserId }
     }
   });
-  client.on('error', () => { clearTimeout(timeout); nextBroker(); });
-  client.on('close', () => { connected = false; if (!IS_VIEWER) setBadge('', 'RECONECTANDO'); });
-  client.on('message', (topic, payload) => {
-    try {
-      const raw = payload.toString();
-      if (!raw) return;
-      const d = JSON.parse(raw);
-      if (d?.ping) onViewerJoined(d);
-      else if (d?.lat) onData(d);
-    } catch(e) {}
+  channel.on('presence', { event: 'sync' }, () => {
+    const state = channel.presenceState();
+    // Cuenta "viewers" distintos (todas las presencias menos la nuestra).
+    const keys = Object.keys(state).filter(k => k !== authUserId);
+    const now = keys.length;
+    if (now > viewerCount && viewersSeen < now) {
+      viewersSeen = now;
+      onViewerJoined({ count: now });
+    }
+    viewerCount = now;
+  });
+  channel.subscribe(async (status) => {
+    if (status === 'SUBSCRIBED') {
+      connected = true;
+      setBadge('on', 'CONECTADO');
+      await channel.track({ role: 'sharer', ts: Date.now() });
+      if (!isTracking) startGPS();
+    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+      connected = false;
+      setBadge('', 'RECONECTANDO');
+    } else if (status === 'CLOSED') {
+      connected = false;
+    }
   });
 }
 
-function nextBroker() {
-  try { client?.end(true); } catch(e) {}
-  connected = false; brokerIdx++;
-  if (brokerIdx >= BROKERS.length * 2) { setBadge('err','SIN CONEXIÓN'); return; }
-  setTimeout(initMQTT, 1500);
+// upsert de la fila lt_shares. Se llama en el primer fix GPS y cuando cambia
+// el destino o la caducidad. Usa `onConflict: 'code'` para que repetidas
+// llamadas no fallen por PK.
+async function ensureShareRow() {
+  if (!sb || shareRowReady) return;
+  const exp = expAt ? new Date(expAt).toISOString() : new Date(Date.now() + 60 * 60000).toISOString();
+  const row = {
+    code: CODE,
+    creator_id: authUserId,
+    expires_at: exp,
+    dest_name: destName || null,
+    dest_lat: destCoords ? destCoords[0] : null,
+    dest_lng: destCoords ? destCoords[1] : null,
+    revoked_at: null
+  };
+  const { error } = await sb.from('lt_shares').upsert(row, { onConflict: 'code' });
+  if (error) { toast('⚠️ No se pudo crear la liga: ' + error.message, 6000); return; }
+  shareRowReady = true;
+}
+
+async function updateShareRow(patch) {
+  if (!sb || !shareRowReady) return;
+  const { error } = await sb.from('lt_shares').update(patch).eq('code', CODE).eq('creator_id', authUserId);
+  if (error) toast('⚠️ No se pudo actualizar la liga: ' + error.message, 5000);
+}
+
+// ── Visor: lee la fila lt_shares y se suscribe al canal para recibir GPS.
+async function subscribeViewer() {
+  // 1) Leer la fila: si no existe o está revocada/vencida, mostrar el aviso.
+  const { data: row, error } = await sb.from('lt_shares').select('*').eq('code', VIEW_CODE).maybeSingle();
+  if (error) { toast('❌ Error al consultar la liga: ' + error.message, 6000); setBadge('err','ERROR'); return; }
+  if (!row) { setBadge('err','SIN LIGA'); document.getElementById('v-sub').textContent = '❌ La liga no existe'; return; }
+  const expMs = row.expires_at ? Date.parse(row.expires_at) : null;
+  viewExp = expMs;
+  if (row.revoked_at || (expMs && Date.now() > expMs)) { showViewExpired(); return; }
+
+  // Pintar el destino desde el primer momento (sin esperar a un broadcast).
+  if (row.dest_lat != null && row.dest_lng != null) {
+    const dc = [row.dest_lat, row.dest_lng];
+    destCoords = dc;
+    destName = row.dest_name || '';
+    if (!destMarker) destMarker = L.marker(dc, { icon: dIcon }).addTo(map);
+    else destMarker.setLatLng(dc);
+    showNavRow(true);
+  }
+
+  // 2) Canal de broadcast del emisor. `private: true` empareja con el canal
+  //    privado del emisor: la policy lt_broadcast_receive_auth permite leer.
+  channel = sb.channel('lt:' + VIEW_CODE, {
+    config: {
+      private: true,
+      broadcast: { self: false },
+      presence:  { key: authUserId }
+    }
+  });
+  channel.on('broadcast', { event: 'gps' }, ({ payload }) => onData(payload));
+  channel.subscribe(async (status) => {
+    if (status === 'SUBSCRIBED') {
+      connected = true;
+      setBadge('on','EN VIVO');
+      document.getElementById('v-name').textContent = 'UBICACIÓN: ' + VIEW_CODE;
+      await channel.track({ role: 'viewer', ts: Date.now() });
+    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+      connected = false;
+      setBadge('', 'RECONECTANDO');
+    }
+  });
 }
 
 // ══════════════════════════════════════
@@ -648,9 +760,14 @@ function onGPS(pos) {
   // Flood zone check (geocerca)
   checkFloodZone(lat, lng);
 
-  // Publish (always publish on first fix, then throttle)
+  // Publish: primer fix crea la fila lt_shares (para que la caducidad quede
+  // activa en el server desde ya), luego broadcast throttled del punto GPS.
+  // Ya no hay "retained message": si el emisor cierra, el visor no vuelve a
+  // recibir hasta que el emisor vuelva — igual que en MQTT, pero con exp
+  // vigente del lado del server.
   const now = Date.now();
-  if (connected && (myTrail.length === 1 || now - lastPub >= PUB_MS)) {
+  if (!shareRowReady) ensureShareRow();
+  if (connected && channel && (myTrail.length === 1 || now - lastPub >= PUB_MS)) {
     lastPub = now;
     const payload = {
       lat:+lat.toFixed(6), lng:+lng.toFixed(6),
@@ -659,7 +776,7 @@ function onGPS(pos) {
       dest: destCoords ? {lat:destCoords[0], lng:destCoords[1], name:destName} : null,
       exp: expAt
     };
-    client.publish(PFX+CODE, JSON.stringify(payload), {retain:true, qos:1});
+    channel.send({ type: 'broadcast', event: 'gps', payload });
   }
 }
 
@@ -668,9 +785,14 @@ function onGPSErr(e) {
   toast('❌ '+m); setV('s-state','ERROR','var(--red)');
 }
 
-function stopAndClear() {
+async function stopAndClear() {
   if (watchId!==null) { navigator.geolocation.clearWatch(watchId); watchId=null; }
-  if (connected) client.publish(PFX+CODE, '', {retain:true, qos:1});
+  // Revoca la fila en el server: la RLS del broadcast rechaza nuevos envíos
+  // y el visor que haga una lectura fresca verá revoked_at ≠ null.
+  if (shareRowReady) {
+    await updateShareRow({ revoked_at: new Date().toISOString() });
+    shareRowReady = false;
+  }
   isTracking=false; destCoords=null; destName='';
   setV('s-state','DETENIDO','var(--mu)');
   document.getElementById('prog-wrap').style.display='none';
@@ -804,6 +926,9 @@ function applyDest(coords, name, noRemember) {
   showNavRow(true);
   if (!noRemember) rememberPlace(name, coords[0], coords[1]);
   toast('✅ Destino fijado: '+name);
+  // Persistir el destino en la fila: así un visor que se conecte DESPUÉS
+  // de que arrancaste lo verá al cargar, sin esperar a un broadcast.
+  if (shareRowReady) updateShareRow({ dest_name: name, dest_lat: coords[0], dest_lng: coords[1] });
   // Si el destino cae en una zona de inundación, avisar
   const dz = floodZoneAt(destCoords[0], destCoords[1]);
   if (dz) toast(`⚠️ Tu destino está en zona de encharcamiento: ${dz.properties.name}`, 7000);
@@ -921,6 +1046,7 @@ function clearDest(e) {
   document.getElementById('prog-wrap').style.display='none';
   showNavRow(false);
   if (destMarker) { map.removeLayer(destMarker); destMarker=null; }
+  if (shareRowReady) updateShareRow({ dest_name: null, dest_lat: null, dest_lng: null });
 }
 
 // ══════════════════════════════════════
@@ -960,19 +1086,11 @@ function haversine(la1,lo1,la2,lo2) {
 }
 
 // ══════════════════════════════════════
-//  VIEWER MODE
+//  VIEWER MODE (payload handler)
 // ══════════════════════════════════════
-function subscribeViewer() {
-  client.subscribe(PFX+VIEW_CODE, {qos:1}, err => {
-    if (err) { toast('❌ No se pudo conectar'); return; }
-    setBadge('on','EN VIVO');
-    document.getElementById('v-name').textContent = 'UBICACIÓN: '+VIEW_CODE;
-    // Notify sharer someone joined
-    const ping = JSON.stringify({ping:true, ts:Date.now()});
-    client.publish(PFX+'PING_'+VIEW_CODE, ping, {retain:false, qos:0});
-  });
-}
-
+// La suscripción al canal vive arriba, en subscribeViewer() del bloque
+// SUPABASE. Aquí solo queda el procesamiento del payload que llega por
+// broadcast desde el emisor.
 function onData(d) {
   if (!IS_VIEWER) return;
   viewExp = d.exp || null;
@@ -1459,8 +1577,8 @@ document.addEventListener('visibilitychange', () => {
 //    quien VE una liga, o si aún no mandaste tu liga (no se pierde nada);
 //  - si ya compartiste tu liga, solo avisa con "Actualizar", porque recargar
 //    crea una liga nueva y la persona que te ve se quedaría con la vieja.
-// Es independiente del mapa: funciona aunque Leaflet/MQTT no carguen.
-const APP_VERSION = '1.4.0';
+// Es independiente del mapa: funciona aunque Leaflet/Supabase no carguen.
+const APP_VERSION = '2.0.0';
 (function () {
   const POLL_MS = 5 * 60 * 1000;
   const isViewer = new URLSearchParams(location.search).has('v');

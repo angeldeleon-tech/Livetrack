@@ -1,5 +1,66 @@
 # Backlog — Livetrack
 
+## 21-dic-2026 — v2.0.0: liga en vivo autenticada en Supabase (adiós MQTT)
+
+- **Causa:** la liga en vivo viajaba por brokers MQTT públicos
+  (HiveMQ/EMQX/Mosquitto). El código largo de 12 car. era la única barrera
+  real: cualquiera con ese código podía leer (o escribir) al tema. La
+  "caducidad" solo la aplicaba el cliente, así que un emisor "malicioso"
+  o un visor que ignorara `exp` seguían funcionando. Decisión documentada
+  hoy con Anx: migrar a Supabase con transporte propio.
+- **Decisión:** proyecto `angeldeleon-tech's Project` (hkcvjqczhtwmjyqbyppu),
+  prefijo `lt_`, corte limpio en v2.0.0 (sin coexistencia con MQTT).
+- **Migración SQL (`livetrack_lt_shares_v2`):** tabla `public.lt_shares`
+  (code PK con CHECK del patrón, creator_id FK a auth.users, dest_name,
+  dest_lat, dest_lng, expires_at NOT NULL, revoked_at, created_at). RLS:
+  SELECT para authenticated (la barrera práctica es el code largo de 12 car.
+  — PK sin LIKE desde el cliente), INSERT/UPDATE/DELETE solo si
+  `creator_id = auth.uid()`. Dos policies en `realtime.messages` cuidan el
+  broadcast: el dueño publica a `lt:<code>` solo si la liga no ha vencido ni
+  está revocada; cualquier autenticado puede leer canales `lt:%`.
+- **Cliente:** quitado `mqtt@5.5.0` y toda la lógica de brokers. Cargo
+  `@supabase/supabase-js@2` UMD con el mismo patrón de fallback CDN y timeout
+  de 8 s. `initSupabase()` hace sign-in anónimo (persistido en
+  `localStorage.lt_sb_auth`), crea el cliente con `realtime: { eventsPerSecond: 20 }`,
+  se suscribe al canal `lt:<CODE>` con `private: true` (así aplica RLS a los
+  broadcasts) y arranca GPS cuando el canal queda `SUBSCRIBED`. El emisor
+  hace upsert de la fila `lt_shares` al primer fix (`ensureShareRow`), update
+  al cambiar destino (`applyDest`/`clearDest`) o duración (`setDuration`),
+  y update `revoked_at = now()` al parar (`stopAndClear`). El visor hace
+  SELECT inicial para pintar el destino de entrada y dispara "liga caducada"
+  si `revoked_at` o `expires_at < now()`.
+- **Presence:** el emisor escucha `presence.sync` del canal; cada vez que
+  aparece un `key` distinto al suyo cuenta un viewer nuevo y dispara
+  `onViewerJoined` (toast + vibración). Reemplaza al antiguo tópico de ping
+  MQTT `PFX+'PING_'+CODE`.
+- **"Sin límite":** ya no es real (Supabase necesita un timestamp). Se mete
+  un tope implícito de 24 h al elegir esa opción; se puede extender
+  re-tocando el selector.
+- **Reconexión:** Supabase SDK autoreconecta el WebSocket. Se mantuvo un
+  reintento defensivo en `visibilitychange` (si tras 2.5 s no reconectó,
+  llama a `initSupabase` para rearmar todo).
+- **Versión:** `APP_VERSION` y `version.json` subidos a `2.0.0` (regla
+  CLAUDE.md #5). Los clientes v1.x que abran una liga vieja verán "SIN
+  LIGA" porque no hay fila en `lt_shares`.
+- **Verificación:** migración aplicada (success:true), parse JS del bloque
+  `lt-app` OK, `APP_VERSION` y `version.json` coinciden en 2.0.0, cero
+  referencias a `mqtt.` en el HTML. Falta probar en el celular: emisor ve
+  "CONECTANDO → CONECTADO", el visor recibe el primer fix, y la liga
+  vieja de v1 se muestra como caducada.
+- **Pendiente / siguiente paso:**
+  - **Habilitar Anonymous Sign-ins en Supabase** (Auth → Providers → Anonymous)
+    si aún no está activado; si falla, el cliente muestra "HABILITAR AUTH"
+    en el badge y un toast.
+  - **Policies de Presence**: no filtradas; cualquiera con el code puede
+    trackear presencia. Si en el futuro se vuelve sensible, agregar policy
+    de `realtime.presences` similar a la de broadcast.
+  - **Clave vs secreto:** la publishable key va embebida en el HTML a
+    propósito (es pensada para clientes). La `service_role` NUNCA se expone.
+  - Las claves viejas sin caducidad (`BROKERS`) quedaron fuera; si alguien
+    comparte una liga con un cliente v1.x que corra desde su caché, le va a
+    fallar silenciosamente — el auto-update del badge debería forzar reload.
+
+
 ## 19-dic-2026 — Hecho: ENVIAR manda la liga directo por LaterWhats (v1.4.0)
 
 - **Pedido:** que LiveTrack mande el WhatsApp de servidor a servidor como
